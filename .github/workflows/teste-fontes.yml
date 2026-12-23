@@ -1,0 +1,72 @@
+name: Teste das fontes
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/teste-fontes.yml']
+permissions:
+  contents: read
+jobs:
+  teste:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: pip install -q requests
+      - run: |
+          # Teste: quais sites de leilao respondem a partir da nuvem. So le uma pagina de cada; nao grava nada.
+          import re, time
+          from concurrent.futures import ThreadPoolExecutor
+          import requests
+          UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
+          SOL, LBR = r"/leilao/(\d+)/lotes", r"/leilao/(\d+)"
+          SUP = r"/oferta/[^\"#]+?/(\d+)/id-\d+|/eventos/leilao/[^\"#]+?/lote/(\d+)"
+          FONTES = [
+              ("Caixa", "https://venda-imoveis.caixa.gov.br/listaweb/Lista_imoveis_TO.csv", "caixa"),
+              ("leilaoimovel", "https://www.leilaoimovel.com.br/leilao-de-imovel/palmas-to", r"/imovel/[^\"]*palmas[^\"]*"),
+              ("victordorta", "https://www.victordortaleiloes.com.br/", SOL),
+              ("leiloestocantins", "https://www.leiloestocantins.com/", SOL),
+              ("leiloesbrasilto", "https://leiloesbrasilto.com.br/leiloes", LBR),
+              ("leiloesfederal", "https://www.leiloesfederal.com.br/lote/400/x", "federal"),
+              ("rapidaovende", "https://www.rapidaovende.com.br/busca", SUP),
+              ("vecchi", "https://www.vecchileiloes.com.br/buscador", SUP),
+              ("joaoemilio", "https://www.joaoemilio.com.br/", SOL),
+              ("lance", "https://lanceleiloes.com.br/", SOL),
+              ("maraurzedo", "https://www.maraurzedoleilao.com.br/", SOL),
+              ("joca", "https://www.jocaleiloesagro.com.br/", SOL),
+              ("rj", "https://www.rjleiloes.com.br/", SOL),
+              ("hastabr", "https://www.hastabr.com.br/", SOL),
+              ("cargnelutti", "https://cargneluttileiloes.com.br/", SOL),
+              ("patiorocha", "https://www.patiorochaleiloes.com.br/", SOL),
+              ("guariglia", "https://guariglialeiloes.com.br/", SOL),
+              ("fa", "https://www.faleiloes.com.br/", SOL),
+          ]
+
+          def ver(f):
+              nome, url, marca = f
+              fim = ""
+              for t in range(2):
+                  try:
+                      if marca == "caixa":
+                          r = requests.get(url, timeout=30)
+                          txt = r.content.decode("latin-1")
+                          n = len(txt.splitlines()) if "Lista de Im" in txt[:300] else 0
+                      else:
+                          r = requests.get(url, timeout=30, headers={"User-Agent": UA, "Accept-Language": "pt-BR,pt;q=0.9"})
+                          txt = r.text
+                          n = int("/lote/400" in r.url and "PALMAS" in txt.upper()) if marca == "federal" else len(set(re.findall(marca, txt)))
+                      if n:
+                          return nome, True, f"{n} itens"
+                      bloq = "verificacao anti-robo" if re.search(r"Just a moment|Um momento|cf-chl|captcha|radware", txt, re.I) else "sem lotes"
+                      fim = f"HTTP {r.status_code} {bloq}"
+                  except requests.RequestException as e:
+                      fim = type(e).__name__
+                  time.sleep(5)
+              return nome, False, fim
+
+          with ThreadPoolExecutor(6) as ex:
+              res = list(ex.map(ver, FONTES))
+          for nome, ok, info in res:
+              print("ABRIU " if ok else "FALHOU", nome, "|", info)
+          ok = [n for n, o, _ in res if o]
+          print(f"::notice title=ABRIRAM {len(ok)} de {len(res)}::" + ", ".join(f"{n} ({i})" for n, o, i in res if o))
+          print("::notice title=NAO ABRIRAM::" + ", ".join(f"{n} ({i})" for n, o, i in res if not o))
+        shell: python
